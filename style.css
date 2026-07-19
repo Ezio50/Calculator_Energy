@@ -350,6 +350,17 @@ textarea:focus {
     height: 100%;
     min-height: 260px;
     background: #ffffff;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+#voltageGraph.panning {
+    cursor: grabbing;
+}
+
+#voltageGraph.no-pan {
+    cursor: default;
 }
 
 .results-wrap {
@@ -357,7 +368,7 @@ textarea:focus {
 }
 
 .result-table {
-    min-width: 900px;
+    min-width: 1220px;
 }
 
 .result-table tbody tr.accepted {

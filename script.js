@@ -38,6 +38,13 @@ const GRAPH_MODES = {
         digits: 4,
         filename: "battery_efficiency_graph.png"
     },
+    crate: {
+        title: "Текущий C-rate",
+        yLabel: "C-rate",
+        valueKey: "cRate",
+        digits: 4,
+        filename: "battery_crate_graph.png"
+    },
     summary: {
         title: "Сравнение подходящих вариантов",
         filename: "battery_summary_graph.png"
@@ -77,20 +84,35 @@ const TABLE_CONFIGS = {
     },
     battery: {
         tableId: "batteryTable",
-        name: "Аккумулятор",
-        headers: ["DoD", "Напряжение"],
+        name: "Разрядные кривые",
+        headers: ["C-rate", "DoD", "Напряжение"],
         columns: [
+            { key: "cRate", label: "C-rate" },
             { key: "dod", label: "DoD, %" },
             { key: "voltage", label: "Напряжение элемента, В" }
         ],
         defaults: [
-            [0, 4.10],
-            [10, 4.07],
-            [20, 4.01],
-            [40, 3.82],
-            [60, 3.65],
-            [80, 3.35],
-            [100, 2.90]
+            [0.2, 0, 4.10],
+            [0.2, 10, 4.07],
+            [0.2, 20, 4.01],
+            [0.2, 40, 3.82],
+            [0.2, 60, 3.65],
+            [0.2, 80, 3.35],
+            [0.2, 100, 2.90],
+            [0.5, 0, 4.06],
+            [0.5, 10, 4.03],
+            [0.5, 20, 3.96],
+            [0.5, 40, 3.76],
+            [0.5, 60, 3.56],
+            [0.5, 80, 3.25],
+            [0.5, 100, 2.80],
+            [1.0, 0, 4.00],
+            [1.0, 10, 3.96],
+            [1.0, 20, 3.88],
+            [1.0, 40, 3.66],
+            [1.0, 60, 3.44],
+            [1.0, 80, 3.10],
+            [1.0, 100, 2.70]
         ]
     }
 };
@@ -276,13 +298,13 @@ class CsvService {
         return rows;
     }
 
-    static hasHeader(row) {
-        if (!row || row.length < 2) {
+    static hasHeader(row, columnCount = 2) {
+        if (!row || row.length < columnCount) {
             return false;
         }
-        const first = Number(String(row[0]).trim().replace(",", "."));
-        const second = Number(String(row[1]).trim().replace(",", "."));
-        return !Number.isFinite(first) || !Number.isFinite(second);
+        return row
+            .slice(0, columnCount)
+            .some((value) => !Number.isFinite(Number(String(value).trim().replace(",", "."))));
     }
 
     static rowsToCsv(headers, rows) {
@@ -312,18 +334,19 @@ class DataTableController {
         this.tbody.innerHTML = "";
     }
 
-    addRow(values = ["", ""]) {
+    addRow(values = []) {
         const row = document.createElement("tr");
-        const first = document.createElement("td");
-        const second = document.createElement("td");
-        const action = document.createElement("td");
 
-        first.appendChild(this.createInput(values[0], this.config.columns[0].label));
-        second.appendChild(this.createInput(values[1], this.config.columns[1].label));
+        this.config.columns.forEach((column, index) => {
+            const cell = document.createElement("td");
+            cell.appendChild(this.createInput(values[index] ?? "", column.label));
+            row.appendChild(cell);
+        });
+
+        const action = document.createElement("td");
         action.className = "row-action-cell";
         action.appendChild(this.createDeleteButton(row));
-
-        row.append(first, second, action);
+        row.appendChild(action);
         this.tbody.appendChild(row);
     }
 
@@ -359,23 +382,24 @@ class DataTableController {
 
         for (let index = 0; index < tableRows.length; index += 1) {
             const inputs = tableRows[index].querySelectorAll("input");
-            const firstRaw = inputs[0]?.value.trim() ?? "";
-            const secondRaw = inputs[1]?.value.trim() ?? "";
+            const rawValues = this.config.columns.map((_, columnIndex) => (
+                inputs[columnIndex]?.value.trim() ?? ""
+            ));
             const rowNumber = index + 1;
 
-            if (firstRaw === "" && secondRaw === "") {
+            if (rawValues.every((value) => value === "")) {
                 continue;
             }
-            if (firstRaw === "" || secondRaw === "") {
+            if (rawValues.some((value) => value === "")) {
                 throw new AppError(
                     `${this.config.name}: неполная строка ${rowNumber}.`
                 );
             }
 
-            rows.push([
-                parseUserNumber(firstRaw, `${this.config.name}, строка ${rowNumber}, ${this.config.columns[0].label}`),
-                parseUserNumber(secondRaw, `${this.config.name}, строка ${rowNumber}, ${this.config.columns[1].label}`)
-            ]);
+            rows.push(rawValues.map((value, columnIndex) => parseUserNumber(
+                value,
+                `${this.config.name}, строка ${rowNumber}, ${this.config.columns[columnIndex].label}`
+            )));
         }
 
         if (rows.length === 0) {
@@ -391,21 +415,23 @@ class DataTableController {
             throw new AppError(`${this.config.name}: CSV-файл пуст.`);
         }
 
-        const startIndex = CsvService.hasHeader(rawRows[0]) ? 1 : 0;
+        const columnCount = this.config.columns.length;
+        const startIndex = CsvService.hasHeader(rawRows[0], columnCount) ? 1 : 0;
         const parsedRows = [];
 
         for (let i = startIndex; i < rawRows.length; i += 1) {
             const row = rawRows[i];
             const sourceLine = i + 1;
-            if (row.length < 2 || row[0] === "" || row[1] === "") {
+            const values = row.slice(0, columnCount);
+            if (values.length < columnCount || values.some((value) => value === "")) {
                 throw new AppError(
                     `${this.config.name}: неполная строка CSV ${sourceLine}.`
                 );
             }
-            parsedRows.push([
-                parseUserNumber(row[0], `${this.config.name}, CSV строка ${sourceLine}, столбец 1`),
-                parseUserNumber(row[1], `${this.config.name}, CSV строка ${sourceLine}, столбец 2`)
-            ]);
+            parsedRows.push(values.map((value, columnIndex) => parseUserNumber(
+                value,
+                `${this.config.name}, CSV строка ${sourceLine}, столбец ${columnIndex + 1}`
+            )));
         }
 
         if (parsedRows.length === 0) {
@@ -471,6 +497,138 @@ class InterpolationCurve {
         }
 
         return last.y;
+    }
+}
+
+class DischargeCurveSet {
+    constructor(rows) {
+        this.curves = this.buildCurves(rows);
+        this.rates = Array.from(this.curves.keys()).sort((a, b) => a - b);
+        this.minRate = this.rates[0];
+        this.maxRate = this.rates[this.rates.length - 1];
+    }
+
+    buildCurves(rows) {
+        if (!rows.length) {
+            throw new AppError("Таблица разрядных кривых пуста.");
+        }
+
+        const grouped = new Map();
+        for (const row of rows) {
+            if (!Number.isFinite(row.cRate) || row.cRate <= 0) {
+                throw new AppError("C-rate в таблице разрядных кривых должен быть больше нуля.");
+            }
+            if (!Number.isFinite(row.dod) || row.dod < 0 || row.dod > 100) {
+                throw new AppError("DoD в таблице разрядных кривых должен быть в диапазоне 0...100%.");
+            }
+            if (!Number.isFinite(row.voltage) || row.voltage <= 0) {
+                throw new AppError("Напряжение в таблице разрядных кривых должно быть больше нуля.");
+            }
+
+            if (!grouped.has(row.cRate)) {
+                grouped.set(row.cRate, []);
+            }
+            grouped.get(row.cRate).push({ x: row.dod, y: row.voltage });
+        }
+
+        if (grouped.size === 0) {
+            throw new AppError("Таблица разрядных кривых не содержит данных.");
+        }
+
+        const curves = new Map();
+        for (const [cRate, points] of grouped.entries()) {
+            points.sort((a, b) => a.x - b.x);
+            this.validateCurve(cRate, points);
+            curves.set(cRate, new InterpolationCurve(points, `Разрядная кривая ${formatNumber(cRate, 4)}C`));
+        }
+
+        return curves;
+    }
+
+    validateCurve(cRate, points) {
+        if (points.length < 2) {
+            throw new AppError(`Разрядная кривая ${formatNumber(cRate, 4)}C должна содержать минимум две точки.`);
+        }
+
+        const first = points[0].x;
+        const last = points[points.length - 1].x;
+        if (Math.abs(first) > EPSILON || Math.abs(last - 100) > EPSILON) {
+            throw new AppError(
+                `Разрядная кривая ${formatNumber(cRate, 4)}C должна покрывать DoD от 0 до 100%.`
+            );
+        }
+
+        for (let i = 1; i < points.length; i += 1) {
+            if (Math.abs(points[i].x - points[i - 1].x) < EPSILON) {
+                throw new AppError(
+                    `В разрядной кривой ${formatNumber(cRate, 4)}C повторяется DoD = ${formatNumber(points[i].x, 4)}%.`
+                );
+            }
+        }
+    }
+
+    voltageAt(dod, cRate) {
+        if (cRate > this.maxRate + EPSILON) {
+            throw new AppError(
+                `текущий C-rate ${formatNumber(cRate, 4)} выше максимальной заданной кривой ${formatNumber(this.maxRate, 4)}C`
+            );
+        }
+
+        if (this.rates.length === 1 || cRate <= this.minRate + EPSILON) {
+            return {
+                voltage: this.curves.get(this.minRate).valueAt(dod),
+                lowerRate: this.minRate,
+                upperRate: this.minRate,
+                belowRange: cRate < this.minRate - EPSILON
+            };
+        }
+
+        for (let i = 0; i < this.rates.length - 1; i += 1) {
+            const lowerRate = this.rates[i];
+            const upperRate = this.rates[i + 1];
+            if (cRate >= lowerRate - EPSILON && cRate <= upperRate + EPSILON) {
+                const lowerVoltage = this.curves.get(lowerRate).valueAt(dod);
+                const upperVoltage = this.curves.get(upperRate).valueAt(dod);
+                const ratio = (cRate - lowerRate) / (upperRate - lowerRate);
+                return {
+                    voltage: lowerVoltage + ratio * (upperVoltage - lowerVoltage),
+                    lowerRate,
+                    upperRate,
+                    belowRange: false
+                };
+            }
+        }
+
+        return {
+            voltage: this.curves.get(this.maxRate).valueAt(dod),
+            lowerRate: this.maxRate,
+            upperRate: this.maxRate,
+            belowRange: false
+        };
+    }
+
+    averageVoltageForLowestRate() {
+        const points = this.curves.get(this.minRate).points;
+        let area = 0;
+
+        for (let i = 0; i < points.length - 1; i += 1) {
+            const left = points[i];
+            const right = points[i + 1];
+            area += (left.y + right.y) / 2 * (right.x - left.x);
+        }
+
+        return area / 100;
+    }
+
+    rateSummary() {
+        if (this.rates.length === 1) {
+            return `${formatNumber(this.minRate, 4)}C`;
+        }
+        return `${formatNumber(this.minRate, 4)}C...${formatNumber(this.maxRate, 4)}C`;
+    }
+
+    hasSingleCurve() {
+        return this.rates.length === 1;
     }
 }
 
@@ -546,7 +704,7 @@ class BatteryCalculator {
         this.logger = logger;
         this.loadProfile = new LoadProfile(input.loadRows, input.shadowTime);
         this.vipCurve = new InterpolationCurve(input.vipRows, "КПД ВИП");
-        this.batteryCurve = new InterpolationCurve(input.batteryRows, "Характеристика аккумулятора");
+        this.dischargeCurves = new DischargeCurveSet(input.batteryRows);
     }
 
     run() {
@@ -556,12 +714,26 @@ class BatteryCalculator {
         const all = [];
         const loadEnergyWh = this.loadProfile.loadEnergyWh();
         const cellEnergyWh = this.input.cellMass / this.input.specificMass;
+        const averageCellVoltage = this.dischargeCurves.averageVoltageForLowestRate();
+        const cellCapacityAh = cellEnergyWh / averageCellVoltage;
+
+        if (!Number.isFinite(cellCapacityAh) || cellCapacityAh <= 0) {
+            throw new AppError("Не удалось вычислить ёмкость элемента по разрядным кривым.");
+        }
 
         this.logger.info("Начало расчёта.");
         this.logger.info(`Энергия нагрузки за ТУЗ: ${formatNumber(loadEnergyWh, 4)} Вт·ч.`);
         this.logger.info(
             `Инженерная модель элемента: Eяч = масса / удельная масса = ${formatNumber(cellEnergyWh, 4)} Вт·ч.`
         );
+        this.logger.info(
+            `Среднее напряжение по самой низкой C-rate-кривой: ${formatNumber(averageCellVoltage, 4)} В.`
+        );
+        this.logger.info(`Расчётная ёмкость элемента: ${formatNumber(cellCapacityAh, 4)} А·ч.`);
+        this.logger.info(`Диапазон разрядных C-rate-кривых: ${this.dischargeCurves.rateSummary()}.`);
+        if (this.dischargeCurves.hasSingleCurve()) {
+            this.logger.info("Задана одна C-rate-кривая: зависимость напряжения от C-rate фактически не моделируется.");
+        }
         this.logger.info(
             `КПД БКС-АБ = ${formatNumber(this.input.etaBksAb, 4)}, КПД БКС-Н = ${formatNumber(this.input.etaBksLoad, 4)}.`
         );
@@ -575,12 +747,12 @@ class BatteryCalculator {
             cells += 1
         ) {
             this.logger.info(`Проверяется вариант: ${cells} последовательно соединённых элементов.`);
-            const result = this.simulateVariant(cells, cellEnergyWh);
+            const result = this.simulateVariant(cells, cellEnergyWh, cellCapacityAh);
             all.push(result);
             if (result.accepted) {
                 accepted.push(result);
                 this.logger.info(
-                    `Принят вариант ${cells}: масса ${formatNumber(result.massKg, 3)} кг, DoD ${formatNumber(result.dodPercent, 3)}%.`
+                    `Принят вариант ${cells}: масса ${formatNumber(result.massKg, 3)} кг, DoD ${formatNumber(result.dodPercent, 3)}%, max C-rate ${formatNumber(result.maxCRate, 4)}.`
                 );
             } else {
                 rejected.push(result);
@@ -592,7 +764,15 @@ class BatteryCalculator {
         this.logger.info(`Принятые варианты: ${accepted.length}.`);
         this.logger.info("Конец расчёта.");
 
-        return { accepted, rejected, all, loadEnergyWh, cellEnergyWh };
+        return {
+            accepted,
+            rejected,
+            all,
+            loadEnergyWh,
+            cellEnergyWh,
+            averageCellVoltage,
+            cellCapacityAh
+        };
     }
 
     validateInput() {
@@ -629,12 +809,13 @@ class BatteryCalculator {
         }
     }
 
-    simulateVariant(cells, cellEnergyWh) {
+    simulateVariant(cells, cellEnergyWh, cellCapacityAh) {
         const input = this.input;
         const massKg = cells * input.cellMass;
         const nominalEnergyWh = cells * cellEnergyWh;
         const agedEnergyWh = nominalEnergyWh * input.agingPercent / 100;
         const allowedEnergyByDodWh = agedEnergyWh * input.maxDod / 100;
+        const agedCellCapacityAh = cellCapacityAh * input.agingPercent / 100;
         const graph = [];
         const sampleInterval = Math.max(
             input.calcStep,
@@ -645,13 +826,16 @@ class BatteryCalculator {
         let nextSampleAt = sampleInterval;
         let loadIndex = 0;
         let dischargedEnergyWh = 0;
+        let dischargedAh = 0;
         let dodPercent = 0;
-        let cellVoltage = this.batteryCurve.valueAt(0);
-        let batteryVoltage = cellVoltage * cells;
+        let maxCRate = 0;
+        let cRateSeconds = 0;
+        let usedBelowMinCurve = false;
+
+        let operatingPoint = this.solveOperatingPoint(cells, dodPercent, 0, null, agedCellCapacityAh);
+        let batteryVoltage = operatingPoint.batteryVoltage;
         let minVoltage = batteryVoltage;
         let maxVoltage = batteryVoltage;
-        let vipEfficiency = this.vipCurve.valueAt(batteryVoltage);
-        let totalEfficiency = input.etaBksAb * input.etaBksLoad * vipEfficiency;
 
         graph.push(this.makeGraphPoint(
             0,
@@ -659,8 +843,10 @@ class BatteryCalculator {
             0,
             0,
             0,
-            vipEfficiency,
-            totalEfficiency
+            0,
+            operatingPoint.vipEfficiency,
+            operatingPoint.totalEfficiency,
+            0
         ));
 
         if (batteryVoltage < input.voltageMin - EPSILON) {
@@ -671,12 +857,17 @@ class BatteryCalculator {
                 nominalEnergyWh,
                 agedEnergyWh,
                 allowedEnergyByDodWh,
+                cellCapacityAh,
+                agedCellCapacityAh,
                 dischargedEnergyWh,
                 dodPercent,
                 minVoltage,
                 maxVoltage,
+                maxCRate,
+                averageCRate: 0,
                 graph,
-                reason: "начальное напряжение ниже допустимого минимума"
+                reason: "начальное напряжение ниже допустимого минимума",
+                usedBelowMinCurve
             });
         }
         if (batteryVoltage > input.voltageMax + EPSILON) {
@@ -687,12 +878,17 @@ class BatteryCalculator {
                 nominalEnergyWh,
                 agedEnergyWh,
                 allowedEnergyByDodWh,
+                cellCapacityAh,
+                agedCellCapacityAh,
                 dischargedEnergyWh,
                 dodPercent,
                 minVoltage,
                 maxVoltage,
+                maxCRate,
+                averageCRate: 0,
                 graph,
-                reason: "начальное напряжение выше допустимого максимума"
+                reason: "начальное напряжение выше допустимого максимума",
+                usedBelowMinCurve
             });
         }
 
@@ -703,31 +899,49 @@ class BatteryCalculator {
             const power = loadState.power;
             loadIndex = loadState.index;
 
-            vipEfficiency = this.vipCurve.valueAt(batteryVoltage);
-            totalEfficiency = input.etaBksAb * input.etaBksLoad * vipEfficiency;
-            if (totalEfficiency <= 0 || !Number.isFinite(totalEfficiency)) {
-                return this.makeResult({
-                    accepted: false,
+            try {
+                operatingPoint = this.solveOperatingPoint(
                     cells,
-                    massKg,
-                    nominalEnergyWh,
-                    agedEnergyWh,
-                    allowedEnergyByDodWh,
-                    dischargedEnergyWh,
                     dodPercent,
-                    minVoltage,
-                    maxVoltage,
-                    graph,
-                    reason: "суммарный КПД меньше или равен нулю"
-                });
+                    power,
+                    batteryVoltage,
+                    agedCellCapacityAh
+                );
+            } catch (error) {
+                if (error instanceof AppError) {
+                    return this.makeResult({
+                        accepted: false,
+                        cells,
+                        massKg,
+                        nominalEnergyWh,
+                        agedEnergyWh,
+                        allowedEnergyByDodWh,
+                        cellCapacityAh,
+                        agedCellCapacityAh,
+                        dischargedEnergyWh,
+                        dodPercent,
+                        minVoltage,
+                        maxVoltage,
+                        maxCRate,
+                        averageCRate: elapsed > 0 ? cRateSeconds / elapsed : 0,
+                        graph,
+                        reason: error.message,
+                        usedBelowMinCurve
+                    });
+                }
+                throw error;
             }
 
-            // Приближение: на шаге расчёта КПД ВИП берётся по напряжению
-            // в начале шага. Модель легко заменить на более строгую.
+            usedBelowMinCurve = usedBelowMinCurve || operatingPoint.curveInfo.belowRange;
+            maxCRate = Math.max(maxCRate, operatingPoint.cRate);
+            cRateSeconds += operatingPoint.cRate * dt;
+
             const loadEnergyStepWh = power * dt / 3600;
-            const batteryEnergyStepWh = loadEnergyStepWh / totalEfficiency;
+            const batteryEnergyStepWh = loadEnergyStepWh / operatingPoint.totalEfficiency;
+            const ahStep = operatingPoint.currentA * dt / 3600;
             dischargedEnergyWh += batteryEnergyStepWh;
-            dodPercent = dischargedEnergyWh / agedEnergyWh * 100;
+            dischargedAh += ahStep;
+            dodPercent = dischargedAh / agedCellCapacityAh * 100;
 
             if (dischargedEnergyWh > agedEnergyWh + EPSILON) {
                 return this.makeResult({
@@ -737,12 +951,17 @@ class BatteryCalculator {
                     nominalEnergyWh,
                     agedEnergyWh,
                     allowedEnergyByDodWh,
+                    cellCapacityAh,
+                    agedCellCapacityAh,
                     dischargedEnergyWh,
                     dodPercent,
                     minVoltage,
                     maxVoltage,
+                    maxCRate,
+                    averageCRate: cRateSeconds / nextTime,
                     graph,
-                    reason: "энергии батареи недостаточно"
+                    reason: "энергии батареи недостаточно",
+                    usedBelowMinCurve
                 });
             }
 
@@ -754,31 +973,66 @@ class BatteryCalculator {
                     nominalEnergyWh,
                     agedEnergyWh,
                     allowedEnergyByDodWh,
+                    cellCapacityAh,
+                    agedCellCapacityAh,
                     dischargedEnergyWh,
                     dodPercent,
                     minVoltage,
                     maxVoltage,
+                    maxCRate,
+                    averageCRate: cRateSeconds / nextTime,
                     graph,
-                    reason: "превышен допустимый DoD"
+                    reason: "превышен допустимый DoD",
+                    usedBelowMinCurve
                 });
             }
 
-            cellVoltage = this.batteryCurve.valueAt(dodPercent);
-            batteryVoltage = cellVoltage * cells;
+            try {
+                operatingPoint = this.solveOperatingPoint(
+                    cells,
+                    dodPercent,
+                    power,
+                    operatingPoint.batteryVoltage,
+                    agedCellCapacityAh
+                );
+            } catch (error) {
+                if (error instanceof AppError) {
+                    return this.makeResult({
+                        accepted: false,
+                        cells,
+                        massKg,
+                        nominalEnergyWh,
+                        agedEnergyWh,
+                        allowedEnergyByDodWh,
+                        cellCapacityAh,
+                        agedCellCapacityAh,
+                        dischargedEnergyWh,
+                        dodPercent,
+                        minVoltage,
+                        maxVoltage,
+                        maxCRate,
+                        averageCRate: cRateSeconds / nextTime,
+                        graph,
+                        reason: error.message,
+                        usedBelowMinCurve
+                    });
+                }
+                throw error;
+            }
+
+            batteryVoltage = operatingPoint.batteryVoltage;
+            usedBelowMinCurve = usedBelowMinCurve || operatingPoint.curveInfo.belowRange;
+            maxCRate = Math.max(maxCRate, operatingPoint.cRate);
             minVoltage = Math.min(minVoltage, batteryVoltage);
             maxVoltage = Math.max(maxVoltage, batteryVoltage);
-            const pointVipEfficiency = this.vipCurve.valueAt(batteryVoltage);
-            const pointTotalEfficiency = input.etaBksAb * input.etaBksLoad * pointVipEfficiency;
 
             if (batteryVoltage < input.voltageMin - EPSILON) {
-                graph.push(this.makeGraphPoint(
+                graph.push(this.makeGraphPointFromOperatingPoint(
                     nextTime,
-                    batteryVoltage,
+                    operatingPoint,
                     dodPercent,
                     dischargedEnergyWh,
-                    power,
-                    pointVipEfficiency,
-                    pointTotalEfficiency
+                    power
                 ));
                 return this.makeResult({
                     accepted: false,
@@ -787,24 +1041,27 @@ class BatteryCalculator {
                     nominalEnergyWh,
                     agedEnergyWh,
                     allowedEnergyByDodWh,
+                    cellCapacityAh,
+                    agedCellCapacityAh,
                     dischargedEnergyWh,
                     dodPercent,
                     minVoltage,
                     maxVoltage,
+                    maxCRate,
+                    averageCRate: cRateSeconds / nextTime,
                     graph,
-                    reason: "напряжение ниже допустимого минимума"
+                    reason: "напряжение ниже допустимого минимума",
+                    usedBelowMinCurve
                 });
             }
 
             if (batteryVoltage > input.voltageMax + EPSILON) {
-                graph.push(this.makeGraphPoint(
+                graph.push(this.makeGraphPointFromOperatingPoint(
                     nextTime,
-                    batteryVoltage,
+                    operatingPoint,
                     dodPercent,
                     dischargedEnergyWh,
-                    power,
-                    pointVipEfficiency,
-                    pointTotalEfficiency
+                    power
                 ));
                 return this.makeResult({
                     accepted: false,
@@ -813,12 +1070,17 @@ class BatteryCalculator {
                     nominalEnergyWh,
                     agedEnergyWh,
                     allowedEnergyByDodWh,
+                    cellCapacityAh,
+                    agedCellCapacityAh,
                     dischargedEnergyWh,
                     dodPercent,
                     minVoltage,
                     maxVoltage,
+                    maxCRate,
+                    averageCRate: cRateSeconds / nextTime,
                     graph,
-                    reason: "напряжение выше допустимого максимума"
+                    reason: "напряжение выше допустимого максимума",
+                    usedBelowMinCurve
                 });
             }
 
@@ -827,14 +1089,12 @@ class BatteryCalculator {
                 nextTime >= input.shadowTime - EPSILON ||
                 Math.abs(nextTime - this.loadProfile.rows[loadIndex].time) < EPSILON
             ) {
-                graph.push(this.makeGraphPoint(
+                graph.push(this.makeGraphPointFromOperatingPoint(
                     nextTime,
-                    batteryVoltage,
+                    operatingPoint,
                     dodPercent,
                     dischargedEnergyWh,
-                    power,
-                    pointVipEfficiency,
-                    pointTotalEfficiency
+                    power
                 ));
                 while (nextSampleAt <= nextTime + EPSILON) {
                     nextSampleAt += sampleInterval;
@@ -844,6 +1104,12 @@ class BatteryCalculator {
             elapsed = nextTime;
         }
 
+        if (usedBelowMinCurve) {
+            this.logger.info(
+                `Вариант ${cells}: часть расчёта была ниже минимальной C-rate-кривой; использована кривая ${formatNumber(this.dischargeCurves.minRate, 4)}C.`
+            );
+        }
+
         return this.makeResult({
             accepted: true,
             cells,
@@ -851,31 +1117,117 @@ class BatteryCalculator {
             nominalEnergyWh,
             agedEnergyWh,
             allowedEnergyByDodWh,
+            cellCapacityAh,
+            agedCellCapacityAh,
             dischargedEnergyWh,
             dodPercent,
             minVoltage,
             maxVoltage,
+            maxCRate,
+            averageCRate: input.shadowTime > 0 ? cRateSeconds / input.shadowTime : 0,
             graph,
-            reason: "подходит"
+            reason: "подходит",
+            usedBelowMinCurve
         });
     }
 
-    makeGraphPoint(time, voltage, dod, dischargedEnergyWh, power, vipEfficiency, totalEfficiency) {
+    solveOperatingPoint(cells, dodPercent, power, estimatedBatteryVoltage, agedCellCapacityAh) {
+        if (agedCellCapacityAh <= 0) {
+            throw new AppError("расчётная ёмкость элемента после старения меньше или равна нулю");
+        }
+
+        let batteryVoltage = estimatedBatteryVoltage;
+        if (!Number.isFinite(batteryVoltage) || batteryVoltage <= 0) {
+            batteryVoltage = this.dischargeCurves.voltageAt(dodPercent, 0).voltage * cells;
+        }
+
+        let curveInfo = this.dischargeCurves.voltageAt(dodPercent, 0);
+        let vipEfficiency = this.vipCurve.valueAt(batteryVoltage);
+        let totalEfficiency = this.input.etaBksAb * this.input.etaBksLoad * vipEfficiency;
+        let batteryPowerW = 0;
+        let currentA = 0;
+        let cRate = 0;
+
+        for (let iteration = 0; iteration < 10; iteration += 1) {
+            vipEfficiency = this.vipCurve.valueAt(batteryVoltage);
+            totalEfficiency = this.input.etaBksAb * this.input.etaBksLoad * vipEfficiency;
+            if (totalEfficiency <= 0 || !Number.isFinite(totalEfficiency)) {
+                throw new AppError("суммарный КПД меньше или равен нулю");
+            }
+
+            batteryPowerW = power / totalEfficiency;
+            currentA = batteryVoltage > 0 ? batteryPowerW / batteryVoltage : 0;
+            cRate = currentA / agedCellCapacityAh;
+            curveInfo = this.dischargeCurves.voltageAt(dodPercent, cRate);
+            const nextBatteryVoltage = curveInfo.voltage * cells;
+
+            if (Math.abs(nextBatteryVoltage - batteryVoltage) < 1e-6) {
+                batteryVoltage = nextBatteryVoltage;
+                break;
+            }
+
+            batteryVoltage = (batteryVoltage + nextBatteryVoltage) / 2;
+        }
+
+        vipEfficiency = this.vipCurve.valueAt(batteryVoltage);
+        totalEfficiency = this.input.etaBksAb * this.input.etaBksLoad * vipEfficiency;
+        if (totalEfficiency <= 0 || !Number.isFinite(totalEfficiency)) {
+            throw new AppError("суммарный КПД меньше или равен нулю");
+        }
+        batteryPowerW = power / totalEfficiency;
+        currentA = batteryVoltage > 0 ? batteryPowerW / batteryVoltage : 0;
+        cRate = currentA / agedCellCapacityAh;
+        curveInfo = this.dischargeCurves.voltageAt(dodPercent, cRate);
+        batteryVoltage = curveInfo.voltage * cells;
+
+        return {
+            batteryVoltage,
+            cellVoltage: curveInfo.voltage,
+            vipEfficiency,
+            totalEfficiency,
+            batteryPowerW,
+            currentA,
+            cRate,
+            curveInfo
+        };
+    }
+
+    makeGraphPointFromOperatingPoint(time, operatingPoint, dod, dischargedEnergyWh, power) {
+        return this.makeGraphPoint(
+            time,
+            operatingPoint.batteryVoltage,
+            dod,
+            dischargedEnergyWh,
+            power,
+            operatingPoint.cRate,
+            operatingPoint.vipEfficiency,
+            operatingPoint.totalEfficiency,
+            operatingPoint.currentA
+        );
+    }
+
+    makeGraphPoint(time, voltage, dod, dischargedEnergyWh, power, cRate, vipEfficiency, totalEfficiency, currentA) {
         return {
             time,
             voltage,
             dod,
             dischargedEnergyWh,
             power,
+            cRate,
             vipEfficiency,
-            totalEfficiency
+            totalEfficiency,
+            currentA
         };
     }
 
     makeResult(data) {
         return {
             ...data,
-            deltaVoltage: data.maxVoltage - data.minVoltage
+            deltaVoltage: data.maxVoltage - data.minVoltage,
+            maxCRate: data.maxCRate ?? 0,
+            averageCRate: data.averageCRate ?? 0,
+            cellCapacityAh: data.cellCapacityAh ?? 0,
+            agedCellCapacityAh: data.agedCellCapacityAh ?? 0
         };
     }
 }
@@ -887,6 +1239,9 @@ class GraphRenderer {
         this.results = [];
         this.mode = "voltage";
         this.zoom = 1;
+        this.views = {};
+        this.lastPlot = null;
+        this.dragState = null;
         this.colors = [
             "#2166d1",
             "#c2410c",
@@ -904,12 +1259,20 @@ class GraphRenderer {
         window.addEventListener("resize", () => this.draw());
         this.canvas.addEventListener("wheel", (event) => {
             event.preventDefault();
-            this.setZoom(event.deltaY < 0 ? this.zoom * 1.2 : this.zoom / 1.2);
+            const factor = event.deltaY < 0 ? 0.8 : 1.25;
+            this.zoomAtMouseEvent(event, factor);
         }, { passive: false });
+        this.canvas.addEventListener("pointerdown", (event) => this.startPan(event));
+        this.canvas.addEventListener("pointermove", (event) => this.movePan(event));
+        this.canvas.addEventListener("pointerup", (event) => this.finishPan(event));
+        this.canvas.addEventListener("pointercancel", (event) => this.finishPan(event));
+        this.canvas.addEventListener("mouseleave", (event) => this.finishPan(event));
     }
 
     setData(results) {
         this.results = results || [];
+        this.views = {};
+        this.lastPlot = null;
         this.zoom = 1;
         this.draw();
     }
@@ -919,6 +1282,7 @@ class GraphRenderer {
             throw new AppError("Неизвестный режим графика.");
         }
         this.mode = mode;
+        this.canvas.classList.toggle("no-pan", mode === "summary");
         this.zoom = 1;
         this.draw();
     }
@@ -927,13 +1291,153 @@ class GraphRenderer {
         if (this.mode === "summary") {
             return;
         }
-        this.zoom = Math.min(8, Math.max(1, value));
-        this.draw();
+        const nextZoom = Math.min(80, Math.max(1, value));
+        const factor = this.zoom / nextZoom;
+        this.zoomAtPlotFraction(0.5, 0.5, factor);
     }
 
     resetZoom() {
+        delete this.views[this.mode];
+        this.lastPlot = null;
         this.zoom = 1;
         this.draw();
+    }
+
+    zoomAtMouseEvent(event, factor) {
+        if (this.mode === "summary" || !this.results.length) {
+            return;
+        }
+        if (!this.lastPlot) {
+            this.draw();
+        }
+        const point = this.canvasPoint(event);
+        const fraction = this.plotFraction(point.x, point.y);
+        this.zoomAtPlotFraction(fraction.x, fraction.y, factor);
+    }
+
+    zoomAtPlotFraction(xFraction, yFraction, factor) {
+        if (this.mode === "summary" || !this.results.length) {
+            return;
+        }
+        if (!this.lastPlot) {
+            this.draw();
+        }
+        const plot = this.lastPlot;
+        if (!plot) {
+            return;
+        }
+
+        const xRange = plot.xRange;
+        const yRange = plot.yRange;
+        const anchorX = xRange.min + (xRange.max - xRange.min) * xFraction;
+        const anchorY = yRange.max - (yRange.max - yRange.min) * yFraction;
+
+        const nextX = {
+            min: anchorX - (anchorX - xRange.min) * factor,
+            max: anchorX + (xRange.max - anchorX) * factor
+        };
+        const nextY = {
+            min: anchorY - (anchorY - yRange.min) * factor,
+            max: anchorY + (yRange.max - anchorY) * factor
+        };
+
+        this.views[this.mode] = {
+            x: this.constrainRange(nextX, plot.fullX, plot.minXSpan),
+            y: this.constrainRange(nextY, plot.fullY, plot.minYSpan)
+        };
+        this.draw();
+    }
+
+    startPan(event) {
+        if (this.mode === "summary" || event.button !== 0 || !this.results.length) {
+            return;
+        }
+        if (!this.lastPlot) {
+            this.draw();
+        }
+        const plot = this.lastPlot;
+        const point = this.canvasPoint(event);
+        if (!plot || !this.isInsidePlot(point.x, point.y, plot)) {
+            return;
+        }
+
+        event.preventDefault();
+        this.dragState = {
+            pointerId: event.pointerId,
+            startX: point.x,
+            startY: point.y,
+            xRange: { ...plot.xRange },
+            yRange: { ...plot.yRange }
+        };
+        this.canvas.setPointerCapture(event.pointerId);
+        this.canvas.classList.add("panning");
+    }
+
+    movePan(event) {
+        if (!this.dragState || event.pointerId !== this.dragState.pointerId || !this.lastPlot) {
+            return;
+        }
+        event.preventDefault();
+        const plot = this.lastPlot;
+        const point = this.canvasPoint(event);
+        const dx = point.x - this.dragState.startX;
+        const dy = point.y - this.dragState.startY;
+        const xSpan = this.dragState.xRange.max - this.dragState.xRange.min;
+        const ySpan = this.dragState.yRange.max - this.dragState.yRange.min;
+        const dataDx = -dx / plot.plotWidth * xSpan;
+        const dataDy = dy / plot.plotHeight * ySpan;
+
+        this.views[this.mode] = {
+            x: this.constrainRange({
+                min: this.dragState.xRange.min + dataDx,
+                max: this.dragState.xRange.max + dataDx
+            }, plot.fullX, plot.minXSpan),
+            y: this.constrainRange({
+                min: this.dragState.yRange.min + dataDy,
+                max: this.dragState.yRange.max + dataDy
+            }, plot.fullY, plot.minYSpan)
+        };
+        this.draw();
+    }
+
+    finishPan(event) {
+        if (!this.dragState) {
+            return;
+        }
+        const pointerId = event.pointerId ?? this.dragState.pointerId;
+        if (this.canvas.hasPointerCapture(pointerId)) {
+            this.canvas.releasePointerCapture(pointerId);
+        }
+        this.dragState = null;
+        this.canvas.classList.remove("panning");
+    }
+
+    canvasPoint(event) {
+        const rect = this.canvas.getBoundingClientRect();
+        return {
+            x: event.clientX - rect.left,
+            y: event.clientY - rect.top
+        };
+    }
+
+    plotFraction(x, y) {
+        const plot = this.lastPlot;
+        if (!plot) {
+            return { x: 0.5, y: 0.5 };
+        }
+        return {
+            x: this.clamp((x - plot.left) / plot.plotWidth, 0, 1),
+            y: this.clamp((y - plot.top) / plot.plotHeight, 0, 1)
+        };
+    }
+
+    isInsidePlot(x, y, plot) {
+        return (
+            x >= plot.left &&
+            x <= plot.left + plot.plotWidth &&
+            y >= plot.top &&
+            y <= plot.top + plot.plotHeight
+        );
     }
 
     savePng() {
@@ -968,6 +1472,8 @@ class GraphRenderer {
         }
 
         if (this.mode === "summary") {
+            this.lastPlot = null;
+            this.zoom = 1;
             this.drawSummary(ctx, width, height);
             return;
         }
@@ -984,9 +1490,28 @@ class GraphRenderer {
         const bottom = 54;
         const plotWidth = width - left - right;
         const plotHeight = height - top - bottom;
-        const xRange = this.applyZoom(bounds.minTime, bounds.maxTime);
+        const fullX = { min: bounds.minTime, max: bounds.maxTime };
         const valueRange = this.padRange(bounds.minValue, bounds.maxValue);
-        const yRange = this.applyZoom(valueRange.min, valueRange.max);
+        const fullY = { min: valueRange.min, max: valueRange.max };
+        const view = this.currentView(fullX, fullY);
+        const xRange = view.x;
+        const yRange = view.y;
+        const minXSpan = Math.max((fullX.max - fullX.min) / 500, EPSILON);
+        const minYSpan = Math.max((fullY.max - fullY.min) / 500, EPSILON);
+
+        this.zoom = Math.max(1, (fullX.max - fullX.min) / (xRange.max - xRange.min));
+        this.lastPlot = {
+            left,
+            top,
+            plotWidth,
+            plotHeight,
+            xRange: { ...xRange },
+            yRange: { ...yRange },
+            fullX,
+            fullY,
+            minXSpan,
+            minYSpan
+        };
 
         this.drawTimeGrid(ctx, left, top, plotWidth, plotHeight, xRange, yRange, config);
         this.drawTimeSeries(ctx, left, top, plotWidth, plotHeight, xRange, yRange, config);
@@ -1035,13 +1560,64 @@ class GraphRenderer {
         return Number(point[valueKey]);
     }
 
-    applyZoom(min, max) {
-        const center = (min + max) / 2;
-        const span = (max - min) / this.zoom;
-        return {
-            min: center - span / 2,
-            max: center + span / 2
+    currentView(fullX, fullY) {
+        const saved = this.views[this.mode];
+        const minXSpan = Math.max((fullX.max - fullX.min) / 500, EPSILON);
+        const minYSpan = Math.max((fullY.max - fullY.min) / 500, EPSILON);
+
+        if (!saved) {
+            this.views[this.mode] = {
+                x: { ...fullX },
+                y: { ...fullY }
+            };
+            return this.views[this.mode];
+        }
+
+        this.views[this.mode] = {
+            x: this.constrainRange(saved.x, fullX, minXSpan),
+            y: this.constrainRange(saved.y, fullY, minYSpan)
         };
+        return this.views[this.mode];
+    }
+
+    constrainRange(range, full, minSpan) {
+        const fullSpan = full.max - full.min;
+        if (!Number.isFinite(fullSpan) || fullSpan <= 0) {
+            return { ...full };
+        }
+
+        let span = range.max - range.min;
+        if (!Number.isFinite(span) || span >= fullSpan) {
+            return { ...full };
+        }
+        span = Math.max(span, minSpan);
+
+        let center = (range.min + range.max) / 2;
+        center = this.clamp(center, full.min + span / 2, full.max - span / 2);
+
+        let min = center - span / 2;
+        let max = center + span / 2;
+
+        if (min < full.min) {
+            max += full.min - min;
+            min = full.min;
+        }
+        if (max > full.max) {
+            min -= max - full.max;
+            max = full.max;
+        }
+
+        return {
+            min: Math.max(full.min, min),
+            max: Math.min(full.max, max)
+        };
+    }
+
+    clamp(value, min, max) {
+        if (min > max) {
+            return (min + max) / 2;
+        }
+        return Math.min(max, Math.max(min, value));
     }
 
     padRange(min, max) {
@@ -1140,16 +1716,17 @@ class GraphRenderer {
         const plotHeight = height - top - bottom;
         const massValues = this.results.map((result) => result.massKg);
         const dodValues = this.results.map((result) => result.dodPercent);
+        const cRatePercentValues = this.results.map((result) => result.maxCRate * 100);
         const massRange = this.padRange(0, Math.max(...massValues));
-        const dodRange = this.padRange(0, Math.max(...dodValues));
+        const diagnosticRange = this.padRange(0, Math.max(...dodValues, ...cRatePercentValues));
         const count = this.results.length;
         const step = plotWidth / Math.max(count, 1);
         const barWidth = Math.max(6, Math.min(30, step * 0.58));
         const scaleMass = (value) => top + (massRange.max - value) / (massRange.max - massRange.min) * plotHeight;
-        const scaleDod = (value) => top + (dodRange.max - value) / (dodRange.max - dodRange.min) * plotHeight;
+        const scaleDiagnostic = (value) => top + (diagnosticRange.max - value) / (diagnosticRange.max - diagnosticRange.min) * plotHeight;
 
         ctx.save();
-        this.drawSummaryGrid(ctx, left, top, plotWidth, plotHeight, massRange, dodRange);
+        this.drawSummaryGrid(ctx, left, top, plotWidth, plotHeight, massRange, diagnosticRange);
 
         this.results.forEach((result, index) => {
             const centerX = left + step * index + step / 2;
@@ -1171,7 +1748,7 @@ class GraphRenderer {
         ctx.beginPath();
         this.results.forEach((result, index) => {
             const x = left + step * index + step / 2;
-            const y = scaleDod(result.dodPercent);
+            const y = scaleDiagnostic(result.dodPercent);
             if (index === 0) {
                 ctx.moveTo(x, y);
             } else {
@@ -1182,18 +1759,34 @@ class GraphRenderer {
 
         this.results.forEach((result, index) => {
             const x = left + step * index + step / 2;
-            const y = scaleDod(result.dodPercent);
+            const y = scaleDiagnostic(result.dodPercent);
             ctx.fillStyle = "#c2410c";
             ctx.beginPath();
             ctx.arc(x, y, 3, 0, Math.PI * 2);
             ctx.fill();
         });
 
+        ctx.strokeStyle = "#137333";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        this.results.forEach((result, index) => {
+            const x = left + step * index + step / 2;
+            const y = scaleDiagnostic(result.maxCRate * 100);
+            if (index === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+
         this.drawSummaryLegend(ctx, width, top);
         ctx.restore();
     }
 
-    drawSummaryGrid(ctx, left, top, plotWidth, plotHeight, massRange, dodRange) {
+    drawSummaryGrid(ctx, left, top, plotWidth, plotHeight, massRange, diagnosticRange) {
         ctx.save();
         ctx.strokeStyle = "#d6dce5";
         ctx.lineWidth = 1;
@@ -1209,10 +1802,10 @@ class GraphRenderer {
             ctx.stroke();
 
             const mass = massRange.max - (massRange.max - massRange.min) * i / 5;
-            const dod = dodRange.max - (dodRange.max - dodRange.min) * i / 5;
+            const diagnostic = diagnosticRange.max - (diagnosticRange.max - diagnosticRange.min) * i / 5;
             ctx.fillText(formatNumber(mass, 1), 12, y + 4);
             ctx.textAlign = "right";
-            ctx.fillText(formatNumber(dod, 1), left + plotWidth + 62, y + 4);
+            ctx.fillText(formatNumber(diagnostic, 1), left + plotWidth + 62, y + 4);
             ctx.textAlign = "left";
         }
 
@@ -1224,7 +1817,7 @@ class GraphRenderer {
         ctx.font = "13px Segoe UI, Arial";
         ctx.fillText("масса, кг", 12, 20);
         ctx.textAlign = "right";
-        ctx.fillText("DoD, %", left + plotWidth + 62, 20);
+        ctx.fillText("DoD %, C-rate×100", left + plotWidth + 62, 20);
         ctx.textAlign = "center";
         ctx.fillText("количество элементов", left + plotWidth / 2, top + plotHeight + 44);
         ctx.restore();
@@ -1250,6 +1843,16 @@ class GraphRenderer {
         ctx.fill();
         ctx.fillStyle = "#18202b";
         ctx.fillText("DoD", x + 22, top + 34);
+        ctx.strokeStyle = "#137333";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, top + 50);
+        ctx.lineTo(x + 16, top + 50);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#18202b";
+        ctx.fillText("Max C-rate ×100", x + 22, top + 54);
         ctx.restore();
     }
 
@@ -1423,8 +2026,9 @@ class AppController {
             y: row[1]
         }));
         const batteryRows = this.tables.battery.readRows().map((row) => ({
-            x: row[0],
-            y: row[1]
+            cRate: row[0],
+            dod: row[1],
+            voltage: row[2]
         }));
 
         return {
@@ -1466,7 +2070,7 @@ class AppController {
 
         if (!results.length) {
             const row = document.createElement("tr");
-            row.innerHTML = `<td colspan="8">Подходящие варианты не найдены.</td>`;
+            row.innerHTML = `<td colspan="11">Подходящие варианты не найдены.</td>`;
             tbody.appendChild(row);
             return;
         }
@@ -1482,6 +2086,9 @@ class AppController {
                 formatNumber(result.maxVoltage, 3),
                 formatNumber(result.deltaVoltage, 3),
                 formatNumber(result.dodPercent, 3),
+                formatNumber(result.maxCRate, 4),
+                formatNumber(result.averageCRate, 4),
+                formatNumber(result.cellCapacityAh, 4),
                 "Да"
             ];
 
@@ -1512,6 +2119,9 @@ class AppController {
             lines.push(csvLine(["Максимальное напряжение, В", ...results.map((result) => formatNumber(result.maxVoltage, 6))]));
             lines.push(csvLine(["ΔU, В", ...results.map((result) => formatNumber(result.deltaVoltage, 6))]));
             lines.push(csvLine(["DoD, %", ...results.map((result) => formatNumber(result.dodPercent, 6))]));
+            lines.push(csvLine(["Макс. C-rate", ...results.map((result) => formatNumber(result.maxCRate, 6))]));
+            lines.push(csvLine(["Средний C-rate", ...results.map((result) => formatNumber(result.averageCRate, 6))]));
+            lines.push(csvLine(["Ёмкость элемента, А·ч", ...results.map((result) => formatNumber(result.cellCapacityAh, 6))]));
             lines.push(csvLine(["Подходит", ...results.map(() => "Да")]));
             lines.push("");
             lines.push(csvLine(["Время, с", ...cellsHeaders.map((header) => `Напряжение ${header}, В`)]));
@@ -1522,6 +2132,17 @@ class AppController {
                 const row = [formatNumber(time, 6)];
                 for (const result of results) {
                     row.push(formatNumber(result.graph[i]?.voltage ?? "", 6));
+                }
+                lines.push(csvLine(row));
+            }
+
+            lines.push("");
+            lines.push(csvLine(["Время, с", ...cellsHeaders.map((header) => `C-rate ${header}`)]));
+            for (let i = 0; i < maxGraphLength; i += 1) {
+                const time = results[0].graph[Math.min(i, results[0].graph.length - 1)]?.time ?? "";
+                const row = [formatNumber(time, 6)];
+                for (const result of results) {
+                    row.push(formatNumber(result.graph[i]?.cRate ?? "", 6));
                 }
                 lines.push(csvLine(row));
             }

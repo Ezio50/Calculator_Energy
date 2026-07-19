@@ -24,7 +24,7 @@
                 <button class="tab-button active" type="button" data-tab="params">Параметры</button>
                 <button class="tab-button" type="button" data-tab="load">Нагрузка</button>
                 <button class="tab-button" type="button" data-tab="vip">КПД ВИП</button>
-                <button class="tab-button" type="button" data-tab="battery">Аккумулятор</button>
+                <button class="tab-button" type="button" data-tab="battery">Разрядные кривые</button>
             </nav>
 
             <section class="tab-panel active" data-tab-panel="params">
@@ -146,6 +146,7 @@
                     <table id="batteryTable" class="data-table">
                         <thead>
                             <tr>
+                                <th>C-rate</th>
                                 <th>DoD, %</th>
                                 <th>Напряжение элемента, В</th>
                                 <th></th>
@@ -166,6 +167,7 @@
                         <button class="graph-mode" type="button" data-graph-mode="dod">DoD(t)</button>
                         <button class="graph-mode" type="button" data-graph-mode="energy">E(t)</button>
                         <button class="graph-mode" type="button" data-graph-mode="efficiency">КПД(t)</button>
+                        <button class="graph-mode" type="button" data-graph-mode="crate">C-rate(t)</button>
                         <button class="graph-mode" type="button" data-graph-mode="summary">Сравнение</button>
                     </div>
                     <div class="icon-toolbar">
@@ -196,6 +198,9 @@
                                 <th>Макс. напряжение, В</th>
                                 <th>ΔU, В</th>
                                 <th>DoD, %</th>
+                                <th>Макс. C-rate</th>
+                                <th>Средний C-rate</th>
+                                <th>Ёмкость элемента, А·ч</th>
                                 <th>Подходит</th>
                             </tr>
                         </thead>
